@@ -36,6 +36,10 @@ type resource struct {
 }
 
 func (r resource) Test(parent context.Context) error {
+	return r.test(parent, &net.Dialer{})
+}
+
+func (r resource) test(parent context.Context, dialer *net.Dialer) error {
 	if parent.Err() != nil {
 		return attemptError(parent, nil)
 	}
@@ -45,18 +49,17 @@ func (r resource) Test(parent context.Context) error {
 
 	ctx, cancel := context.WithTimeout(parent, r.timeout)
 	defer cancel()
-	err := r.probe(ctx)
+	err := r.probe(ctx, dialer)
 	return attemptError(ctx, err)
 }
 
-func (r resource) probe(ctx context.Context) error {
+func (r resource) probe(ctx context.Context, dialer *net.Dialer) error {
 	network := r.scheme
 	if network == tlsScheme {
 		network = tcpScheme
 	}
 
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, network, r.address)
+	conn, err := dialer.DialContext(ctx, network, r.address)
 	if err != nil {
 		return probeError{r.scheme + " dial", err}
 	}

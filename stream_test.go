@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -135,10 +136,31 @@ func TestTCPAttemptDeadline(t *testing.T) {
 	ln := tcpListener(t)
 	ctx, cancel := context.WithTimeout(t.Context(), watchdog)
 	defer cancel()
-	r := mustNew(t, "tcp://"+ln.Addr().String()+"?timeout=1ns")
-	if err := r.Test(ctx); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
-		t.Fatalf("want attempt deadline, got %v with parent %v", err, ctx.Err())
+	r := mustNew(t, "tcp://"+ln.Addr().String()+"?timeout=250ms").(resource)
+	// A fast loopback dial can finish in one clock tick. Hold the real
+	// socket before connect until its own attempt context expires.
+	var entered bool
+	dialer := &net.Dialer{
+		ControlContext: func(attempt context.Context, _, _ string, _ syscall.RawConn) error {
+			entered = true
+			select {
+			case <-attempt.Done():
+				return attempt.Err()
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
 	}
+	err := r.test(ctx, dialer)
+	var op *net.OpError
+	if !entered || !errors.As(err, &op) || !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		t.Fatalf("want attempt deadline during dial, got %v with parent %v", err, ctx.Err())
+	}
+	// A fresh call through the public API must still reach the listener.
+	if err := r.Test(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requireClosed(t, accept(t, ln))
 }
 
 func unixPath(t *testing.T) string {
