@@ -215,6 +215,37 @@ func TestUntrustedCertificate(t *testing.T) {
 	}
 }
 
+// go test uses the first coverage summary in verbose output for the package.
+// Keep the child's summary out of successful logs so the parent's is first.
+func withoutCoverageSummary(output string) string {
+	var log strings.Builder
+	for line := range strings.Lines(output) {
+		if !strings.HasPrefix(line, "coverage: ") {
+			log.WriteString(line)
+		}
+	}
+	return log.String()
+}
+
+func TestWithoutCoverageSummary(t *testing.T) {
+	for _, tt := range []struct {
+		name, output, want string
+	}{
+		{"empty", "", ""},
+		{"ordinary", "--- PASS: TestVerifiedTLS\nPASS\n", "--- PASS: TestVerifiedTLS\nPASS\n"},
+		{"summary", "PASS\ncoverage: 69.3% of statements\n", "PASS\n"},
+		{"CRLF", "PASS\r\ncoverage: 69.3% of statements\r\n", "PASS\r\n"},
+		{"diagnostics", "before\ncoverage: 69.3% of statements\nafter", "before\nafter"},
+		{"embedded", "test coverage: detail\n", "test coverage: detail\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := withoutCoverageSummary(tt.output); got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // Only the child process uses a local trust anchor. All cases exercise New,
 // Use and the same production TLS verifier without changing the host store.
 func TestVerifiedTLS(t *testing.T) {
@@ -228,7 +259,7 @@ func TestVerifiedTLS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("TLS subprocess: %v\n%s", err, output)
 		}
-		t.Logf("TLS subprocess:\n%s", output)
+		t.Logf("TLS subprocess:\n%s", withoutCoverageSummary(string(output)))
 		return
 	}
 	ca := newAuthority(t)
